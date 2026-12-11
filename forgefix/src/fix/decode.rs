@@ -164,8 +164,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::result;
 use thiserror::Error;
 
-const TIME_FORMAT_SHORT: &str = "%Y%m%d-%H:%M:%S";
-const TIME_FORMAT_LONG: &str = "%Y%m%d-%H:%M:%S%.3f";
+// `%.f` takes 0-9 fractional digits: FIX allows seconds through nanoseconds.
+const TIME_FORMAT: &str = "%Y%m%d-%H:%M:%S%.f";
 
 lazy_static! {
     static ref HEADER_FIELDS: BTreeSet<u32> = [
@@ -639,8 +639,7 @@ where
 
 pub(super) fn parse_sending_time(sending_time_bytes: &[u8]) -> Result<DateTime<Utc>, DecodeError> {
     let sending_time_str = std::str::from_utf8(sending_time_bytes)?;
-    let sending_time = NaiveDateTime::parse_from_str(sending_time_str, TIME_FORMAT_SHORT)
-        .or_else(|_| NaiveDateTime::parse_from_str(sending_time_str, TIME_FORMAT_LONG))
+    let sending_time = NaiveDateTime::parse_from_str(sending_time_str, TIME_FORMAT)
         .map_err(|_| DecodeError::BadValue(sending_time_bytes.to_vec()))?;
     Ok(sending_time.and_utc())
 }
@@ -648,6 +647,20 @@ pub(super) fn parse_sending_time(sending_time_bytes: &[u8]) -> Result<DateTime<U
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn test_parse_sending_time_accepts_every_subsecond_precision() {
+        // The last is a Bruce ATS Logon's SendingTime.
+        for (raw, nanos) in [
+            ("20261211-02:19:44", 0),
+            ("20261211-02:19:44.570", 570_000_000),
+            ("20261211-02:19:44.570360", 570_360_000),
+            ("20261211-02:19:44.570360831", 570_360_831),
+        ] {
+            let parsed = parse_sending_time(raw.as_bytes()).unwrap();
+            assert_eq!(parsed.timestamp_subsec_nanos(), nanos, "{raw}");
+        }
+    }
 
     #[test]
     fn test_parse_peeked_prefix_accepts_fixt_begin_string() {
